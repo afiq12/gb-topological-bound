@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the paper and this repository."
+title: "gb-topological-bound: bounds on the 4D topological Gauss-Bonnet coupling from gravitational-wave mergers"
+authors:
+  - family-names: Agung
+    given-names: Afiq
+    orcid: "https://orcid.org/0000-0002-8698-9459"
+    affiliation: "Program Studi Pendidikan Fisika, Universitas Sulawesi Barat"
+license: MIT
+repository-code: "https://github.com/afiq12/gb-topological-bound"
+date-released: 2026-12-07
