@@ -13,13 +13,15 @@ Berkas: format PESummary (HDF5) seperti rilis LVK di Zenodo/GWOSC, misalnya
   GW250114=posterior_samples_NRSur7dq4.h5
 Bila satu berkas memuat beberapa analisis, semuanya dihitung dan diberi nama LABEL:analisis.
 Lihat isi berkas dulu:  python gamma_bound_pilot.py --list GW250114=berkas.hdf5
+Semua berkas dalam satu folder (label diambil dari nama peristiwa di nama berkas):
+  python gamma_bound_pilot.py --dir posterior --out katalog
 """
-import argparse, sys
+import argparse, glob, os, re, sys
 import numpy as np
 import h5py
 
-G = 6.67430e-11; C = 299792458.0; MSUN = 1.98847e30
-RG = G * MSUN / C**2            # meter per massa matahari
+GM_SUN = 1.3271244e20; C = 299792458.0   # parameter massa matahari nominal IAU 2015 (m^3/s^2)
+RG = GM_SUN / C**2              # meter per massa matahari = 1476.625 m
 RG2 = RG**2
 
 def f(x):
@@ -92,14 +94,27 @@ def combined_bound(samples, cred=0.95):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("files", nargs="+", help="LABEL=berkas.h5")
+    ap.add_argument("files", nargs="*", help="LABEL=berkas.h5")
+    ap.add_argument("--dir", help="folder berisi berkas .h5/.hdf5; label otomatis dari nama peristiwa")
     ap.add_argument("--out", default="gamma_bound")
     ap.add_argument("--sqrt-alpha-km", type=float, default=1.2)
-    ap.add_argument("--prefer", default="IMRPhenomXPHM",
-                    help="potongan nama analisis yang dipakai untuk batas gabungan (default: IMRPhenomXPHM, yaitu Default PE GWTC)")
+    ap.add_argument("--prefer", default="IMRPhenomXPHM,Mixed,SEOBNRv5PHM,NRSur7dq4",
+                    help="urutan prioritas potongan nama analisis untuk batas gabungan, dipisah koma")
     ap.add_argument("--list", action="store_true", help="hanya tampilkan nama analisis dan kolom di tiap berkas")
     a = ap.parse_args(argv)
     alpha = (a.sqrt_alpha_km*1e3)**2
+    if a.dir:
+        for path in sorted(glob.glob(os.path.join(a.dir, "*.h5")) + glob.glob(os.path.join(a.dir, "*.hdf5"))):
+            m = re.search(r"GW\d{6}(_\d{6})?", os.path.basename(path))
+            a.files.append(f"{m.group(0) if m else os.path.splitext(os.path.basename(path))[0]}={path}")
+    if not a.files:
+        sys.exit("Tidak ada berkas. Beri LABEL=berkas.h5 atau --dir FOLDER.")
+    prefer = [t.strip() for t in a.prefer.split(",") if t.strip()]
+    def rank(name):
+        for i, t in enumerate(prefer):
+            if t in name:
+                return (i, len(name))
+        return (len(prefer), len(name))
     rows, per_event = [], {}
     for item in a.files:
         label, path = item.split("=", 1) if "=" in item else (item, item)
@@ -125,11 +140,13 @@ def main(argv=None):
                            dA_per_Ai_median=float(np.median(area_ratio(*x))),
                            kappa_median=float(np.median(g/RG2/(x[0]+x[1])**2)),
                            Mtot_median_Msun=float(np.median(x[0]+x[1])),
+                           m2_median_Msun=float(np.median(np.minimum(x[0], x[1]))),
+                           P_m2_gt3=float(np.mean(np.minimum(x[0], x[1]) > 3.0)),
                            P_langgar_gamma0=s["P_langgar_gamma0"], kolom=info)
                 for k, b in BETA.items():
                     row[f"dgamma_rel_{k}"] = float(np.median(delta_gamma(*x, alpha, b)/g))
                 rows.append(row)
-                if label not in per_event or a.prefer in name:
+                if label not in per_event or rank(name) < rank(per_event[label][0]):
                     per_event[label] = (name, g)   # analisis pilihan per peristiwa untuk batas gabungan
                 np.save(f"{a.out}_{tag.replace(':','_').replace('/','_')}_gamma_max.npy", g)
     if a.list:

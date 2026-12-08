@@ -1,0 +1,2 @@
+peristiwa,n_sampel,gamma_max_median_m2,gamma_max_q05_m2,gamma95_m2,sqrt_gamma95_km,dA_per_Ai_median,kappa_median,Mtot_median_Msun,P_langgar_gamma0,kolom,dgamma_rel_EdGB,dgamma_rel_geser
+GW250114,19989,2760146207.6071324,2671949539.830612,2935674230.3278465,54.181862558681445,0.582454229245711,0.28992135333556,65.99596434967235,0.0,"massa: mass_1_source, mass_2_source, final_mass_source; spin akhir: final_spin",-1.6801580388664775e-05,3.366259188403031e-05

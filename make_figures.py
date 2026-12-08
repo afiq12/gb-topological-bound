@@ -1,112 +1,121 @@
 #!/usr/bin/env python3
 """
-Reproduce the two figures of the paper from the files in results/.
+Reproduce Figure 1 of the paper and the combined bound from the files in results/.
 
-    python make_figures.py
+  python make_figures.py
 
-Writes figures/gw250114_gamma_max_posterior.png and figures/gamma_max_vs_mass.png.
-Needs numpy, pandas and matplotlib.
+Writes figures/fig_bounds.png and prints the combined 95% bound.
+Panel a: gamma_max posteriors of the four lightest binary black holes (IMRPhenomXPHM).
+Panel b: gamma_max against source-frame total mass for 60 catalogue events and GW250114.
+Panel c: probability that at least one event violates the second law, 1 - prod_k [1 - F_k(gamma)].
 """
-from pathlib import Path
-
+import os
 import numpy as np
 import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.ticker import FixedLocator, FixedFormatter, NullLocator
 
-HERE = Path(__file__).resolve().parent
-RES, FIG = HERE / "results", HERE / "figures"
-FIG.mkdir(exist_ok=True)
-
-plt.rcParams.update({
-    "font.size": 9, "axes.labelsize": 9, "axes.titlesize": 9,
-    "xtick.labelsize": 7, "ytick.labelsize": 7, "legend.fontsize": 8,
-    "axes.spines.top": False, "axes.spines.right": False,
-    "xtick.direction": "out", "ytick.direction": "out",
-    "savefig.dpi": 400, "savefig.bbox": "tight",
-    "axes.titlelocation": "left",
-})
-BLUE, GREY = "#2a6f97", "0.35"
-RG2 = (6.67430e-11 * 1.98847e30 / 299792458.0**2) ** 2   # (G Msun / c^2)^2 in m^2
+HERE = os.path.dirname(os.path.abspath(__file__))
+RES = os.path.join(HERE, "results")
+FIG = os.path.join(HERE, "figures")
+RG2 = (1.3271244e20 / 299792458.0**2) ** 2      # (G Msun / c^2)^2 in m^2
+LIGHT = ["GW241109_115924", "GW240413_022019", "GW230627_015337",
+         "GW190924_021846", "GW240925_005809"]
 
 
-def figure1():
-    """Posterior of gamma_max for GW250114 (NRSur7dq4), with the GW150914 value of Chakravarti et al. (2022)."""
-    g = np.load(RES / "GW250114_NRSur7dq4_gamma_max.npy") / 1e9
-    med, g95 = np.median(g), np.percentile(g, 95)
-    old_c, old_lo, old_hi = 2.804, 2.804 - 1.169, 2.804 + 7.946
-
-    fig, ax = plt.subplots(figsize=(3.3, 2.5))
-    h, e = np.histogram(g, bins=np.geomspace(g.min(), g.max(), 45))
-    ax.stairs(h / h.max(), e, fill=True, color=BLUE, alpha=0.85, lw=0)
-    ax.axvline(g95, color=BLUE, ls="--", lw=1, ymax=1.12 / 1.5)
-    ax.text(g95 * 1.06, 0.62, f"95% bound\n{g95:.2f}", color=BLUE, fontsize=8, va="center")
-    ax.errorbar([old_c], [1.22], xerr=[[old_c - old_lo], [old_hi - old_c]],
-                fmt="o", ms=4, color="0.45", capsize=2, lw=1)
-    ax.text(old_hi, 1.32, "GW150914, direct test", color="0.45", fontsize=8, ha="right", va="bottom")
-    ax.text(med * 0.94, 0.9, "GW250114\n(this work)", color=BLUE, fontsize=8, ha="right", va="center")
-    ax.set_xscale("log")
-    ax.set_xlim(1.4, 12)
-    t = [1.5, 2, 3, 5, 10]
-    ax.xaxis.set_major_locator(FixedLocator(t))
-    ax.xaxis.set_major_formatter(FixedFormatter([str(x) for x in t]))
-    ax.xaxis.set_minor_locator(NullLocator())
-    ax.set_ylim(0, 1.5)
-    ax.set_yticks([0, 0.5, 1])
-    ax.set_xlabel(r"$\gamma_{\max}=\Delta A/16\pi$  ($10^9$ m$^2$)")
-    ax.set_ylabel("Posterior density\n(peak = 1)")
-    ax.set_title("GW250114 pins the bound precisely")
-    fig.savefig(FIG / "gw250114_gamma_max_posterior.png")
-    plt.close(fig)
-    print(f"Figure 1: median {med:.3f}, 95% bound {g95:.3f} (10^9 m^2)")
+def combined_bound(samples, cred=0.95):
+    """Root of 1 - prod_k [1 - F_k(gamma)] = cred, F_k the empirical CDF of gamma_max."""
+    lo, hi = 0.0, max(s.max() for s in samples)
+    P = lambda g: 1.0 - np.prod([1.0 - np.mean(s < g) for s in samples])
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if P(mid) >= cred:
+            hi = mid
+        else:
+            lo = mid
+    return hi
 
 
-def figure2():
-    """gamma_max against source-frame total mass for the IMRPhenomXPHM analyses of seven events."""
-    df = pd.read_csv(RES / "catalogue_summary.csv")
-    d = df[df.peristiwa.str.contains("IMRPhenomXPHM") | (df.peristiwa == "GW250114")].copy()
-    d["event"] = d.peristiwa.str.split(":").str[0]
-    d = d.sort_values("Mtot_median_Msun").reset_index(drop=True)
-    comb = d.gamma95_m2.min()   # combined 95% bound; equals the lightest event's (see paper)
+def main():
+    S = {e: np.load(os.path.join(RES, f"{e}_IMRPhenomXPHM_gamma_max.npy")) for e in LIGHT}
+    df = pd.read_csv(os.path.join(RES, "catalogue_summary.csv"))
+    df["event"] = df.peristiwa.str.extract(r"^(GW\d{6}(?:_\d{6})?)", expand=False)
+    ref = df[df.peristiwa.str.contains("IMRPhenomXPHM")]
+    g250 = pd.read_csv(os.path.join(RES, "gw250114_summary.csv")).iloc[0]
 
-    fig, ax = plt.subplots(figsize=(3.25, 2.7))
-    M = np.geomspace(10, 220, 50)
-    ax.plot(M, 0.29 * M**2 * RG2, ls="--", lw=1, color="0.6", zorder=1)
-    ax.text(105, 0.29 * 105**2 * RG2 * 0.2, r"$\kappa M^2$," + "\n" + r"$\kappa=0.29$",
-            color="0.45", fontsize=8, ha="left", va="center")
-    ax.axhline(comb, ls=":", lw=1, color=BLUE, zorder=1)
-    ax.text(215, comb * 0.8, "combined 95% bound", color=BLUE, fontsize=8, ha="right", va="top")
-    for _, r in d.iterrows():
-        c = BLUE if r.event == "GW250114" else GREY
-        ax.errorbar(r.Mtot_median_Msun, r.gamma_max_median_m2,
-                    yerr=[[r.gamma_max_median_m2 - r.gamma_max_q05_m2],
-                          [r.gamma95_m2 - r.gamma_max_median_m2]],
-                    fmt="o", ms=4, color=c, lw=1, capsize=1.5, zorder=3)
-    labels = {"GW190924": (1.0, 0.5, "left"), "GW250114": (0.9, 1.9, "right"), "GW190521": (0.9, 1.0, "right")}
-    for ev, (fx, fy, ha) in labels.items():
-        r = d[d.event == ev].iloc[0]
-        ax.text(r.Mtot_median_Msun * fx, r.gamma_max_median_m2 * fy, ev, fontsize=8, ha=ha,
-                va="center", color=BLUE if ev == "GW250114" else GREY)
-    ax.set_xscale("log")
-    ax.set_yscale("log")
-    ax.set_xlim(10, 230)
-    ax.set_ylim(4e7, 8e10)
-    xt = [10, 20, 50, 100, 200]
-    ax.xaxis.set_major_locator(FixedLocator(xt))
-    ax.xaxis.set_major_formatter(FixedFormatter([str(x) for x in xt]))
-    ax.xaxis.set_minor_locator(NullLocator())
-    ax.set_yticks([1e8, 1e9, 1e10])
-    ax.yaxis.set_minor_locator(NullLocator())
-    ax.set_xlabel(r"Source-frame total mass $M$ ($M_\odot$)")
-    ax.set_ylabel(r"$\gamma_{\max}=\Delta A/16\pi$ (m$^2$)")
-    ax.set_title("Lighter mergers give tighter bounds")
-    fig.savefig(FIG / "gamma_max_vs_mass.png")
-    plt.close(fig)
-    print(f"Figure 2: combined 95% bound {comb:.3e} m^2")
+    g95 = combined_bound(list(S.values()))
+    # every other catalogue event has its 5th percentile above this value,
+    # so it adds no probability of violation and cannot change the bound
+    others = ref[~ref.event.isin(LIGHT)]
+    print(f"Combined 95% bound: gamma <= {g95:.3e} m^2 (sqrt {np.sqrt(g95)/1e3:.1f} km)")
+    print(f"Lowest 5th percentile among the other {len(others)} events: "
+          f"{others.gamma_max_q05_m2.min():.3e} m^2")
+
+    plt.rcParams.update({"font.size": 8, "axes.spines.top": False, "axes.spines.right": False})
+    blue = "#1f5fa8"
+    fig = plt.figure(figsize=(5.0, 4.05))
+    gs = fig.add_gridspec(2, 2, height_ratios=[1, 0.6], wspace=0.42, hspace=0.62,
+                          left=0.085, right=0.985, bottom=0.105, top=0.94)
+    a, b, pc = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1]), fig.add_subplot(gs[1, :])
+    bins = np.linspace(0.75, 1.75, 81)
+    cols = dict(zip(LIGHT[:4], [blue, "#444444", "#8c8c8c", "#c0c0c0"]))
+    for i, (e, c) in enumerate(cols.items()):
+        h, edges = np.histogram(S[e] / 1e8, bins=bins)
+        lw = 1.3 if i == 0 else 0.9
+        a.step(edges[:-1], h / h.max(), where="post", color=c, lw=lw)
+        yy = 1.08 - 0.125 * i
+        a.plot([1.43, 1.49], [yy, yy], color=c, lw=lw)
+        a.text(1.51, yy, e[:8], fontsize=7, va="center", color=blue if i == 0 else "k")
+    a.axvline(g95 / 1e8, color="k", ls="--", lw=0.8)
+    a.text(g95 / 1e8 + 0.02, 1.40, f"combined 95% bound, {g95/1e8:.2f}", va="top", fontsize=7)
+    a.set_xlim(0.75, 1.78); a.set_ylim(0, 1.42); a.set_yticks([0, 0.5, 1])
+    a.set_xlabel(r"$\gamma_{\max}$ ($10^{8}$ m$^2$)"); a.set_ylabel("Posterior density (peak = 1)")
+    a.set_title("The lightest mergers set the bound", fontsize=8, loc="left")
+
+    x, y = ref.Mtot_median_Msun.values, ref.gamma_max_median_m2.values
+    b.errorbar(x, y, yerr=[y - ref.gamma_max_q05_m2.values, ref.gamma95_m2.values - y],
+               fmt="o", ms=2.2, color="#6e6e6e", ecolor="#b5b5b5", elinewidth=0.6, mew=0)
+    xx = np.array([10, 330]); b.plot(xx, 0.28 * xx**2 * RG2, color="k", lw=0.7, ls="--")
+    m, lo, hi = g250.gamma_max_median_m2, g250.gamma_max_q05_m2, g250.gamma95_m2
+    b.errorbar([g250.Mtot_median_Msun], [m], yerr=[[m - lo], [hi - m]], fmt="o", ms=3.6,
+               color=blue, ecolor=blue, elinewidth=0.8, zorder=4)
+    # GW150914, direct method: Chakravarti, Ghosh and Sarkar, PRD 106, L041503 (2022)
+    b.errorbar([64.9], [2.804e9], yerr=[[1.169e9], [7.946e9]], fmt="D", ms=3.4, mfc="white",
+               mec="k", ecolor="k", elinewidth=0.6, mew=0.7, zorder=3)
+    b.set_xscale("log"); b.set_yscale("log"); b.set_xlim(10, 330); b.set_ylim(6e7, 1.2e11)
+    b.set_xticks([10, 20, 50, 100, 200]); b.set_xticklabels(["10", "20", "50", "100", "200"])
+    b.minorticks_off()
+    b.text(74, 1.75e9, "GW250114", color=blue, fontsize=7, va="center")
+    b.text(58, 1.25e10, "GW150914,\ndirect method", fontsize=7, ha="right", va="bottom")
+    b.text(14.2, 7.6e7, "GW241109", fontsize=7, va="center")
+    b.text(235, 5.2e8, r"$\kappa M^{2}$," + "\n" + r"$\kappa=0.28$", fontsize=7, ha="center", va="top")
+    b.plot([235, 235], [6.0e8, 3.0e10], color="k", lw=0.4)
+    b.set_xlabel(r"Source-frame total mass $M$ ($M_\odot$)")
+    b.set_ylabel(r"$\gamma_{\max}=\Delta A/16\pi$ (m$^2$)")
+    b.set_title(r"The bound scales as $M^{2}$", fontsize=8, loc="left")
+    grid = np.linspace(0.85e8, 1.45e8, 601)
+    Fk = {e: np.array([np.mean(S[e] < g) for g in grid]) for e in LIGHT}
+    Pc = 1.0 - np.prod([1.0 - Fk[e] for e in LIGHT], axis=0)
+    for e, col in cols.items():
+        pc.plot(grid / 1e8, Fk[e], color=col, lw=1.3 if col == blue else 0.9)
+    pc.plot(grid / 1e8, Pc, color="k", lw=1.5)
+    pc.axhline(0.95, color="k", ls=":", lw=0.7); pc.axvline(g95 / 1e8, color="k", ls="--", lw=0.8)
+    pc.text(0.855, 0.97, "0.95", fontsize=7, va="bottom")
+    pc.text(0.865, 0.66, "all events\ncombined", fontsize=7, ha="left", va="center")
+    pc.plot([0.945, 1.012], [0.66, 0.66], color="k", lw=0.4)
+    pc.text(1.30, 0.30, "single events,\ncolors as in a", fontsize=7, ha="left", va="center")
+    pc.set_xlim(0.85, 1.45); pc.set_ylim(0, 1.12); pc.set_yticks([0, 0.5, 1])
+    pc.set_xlabel(r"$\gamma$ ($10^{8}$ m$^2$)"); pc.set_ylabel("P(violation)")
+    pc.set_title("The combined curve crosses 0.95 at the bound", fontsize=8, loc="left", pad=8)
+    for ax, lab, dx in ((a, "a", -0.2), (b, "b", -0.24), (pc, "c", -0.085)):
+        ax.text(dx, 1.10 if lab == "c" else 1.02, lab, transform=ax.transAxes, fontweight="bold", fontsize=9, va="bottom")
+
+    os.makedirs(FIG, exist_ok=True)
+    out = os.path.join(FIG, "fig_bounds.png")
+    fig.savefig(out, dpi=400, bbox_inches="tight", pad_inches=0.03)
+    print("Wrote", out)
 
 
 if __name__ == "__main__":
-    figure1()
-    figure2()
+    main()
